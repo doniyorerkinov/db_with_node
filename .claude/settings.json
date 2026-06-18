@@ -1,0 +1,13 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(npm init *)",
+      "Bash(npm install *)",
+      "Bash(scripts)",
+      "Bash(node scripts/migrate.js)",
+      "Bash(node -e ' *)",
+      "Bash(node scripts/seed.js)",
+      "Bash(node scripts/reset.js)"
+    ]
+  }
+}
