@@ -73,7 +73,9 @@ examples on this DB → "try it yourself" prompts**. Then test yourself with the
 | # | Lesson | You'll learn |
 |---|---|---|
 | 01 | [Basics: SELECT, WHERE, ORDER, LIMIT](lessons/01_basics_select_filter.md) | Reading & filtering rows, `NULL`, pattern matching, dates |
-| 02 | [JOINs](lessons/02_joins.md) | INNER / LEFT / self joins, joining across the schema |
+| 01b | [Expressions](lessons/01b_expressions.md) | Aliases, `CASE`, casting (`::`), arithmetic, string functions |
+| 01c | [Writing data](lessons/01c_dml_transactions.md) | `INSERT`/`UPDATE`/`DELETE`, `RETURNING`, transactions, `FOR UPDATE` |
+| 02 | [JOINs & set operations](lessons/02_joins.md) | INNER / LEFT / self joins, `UNION`/`INTERSECT`/`EXCEPT` |
 | 03 | [Aggregation & GROUP BY](lessons/03_aggregation_grouping.md) | `count/sum/avg`, `HAVING`, `FILTER`, grouping sets |
 | 04 | [Subqueries & CTEs](lessons/04_subqueries_ctes.md) | Scalar/correlated subqueries, `WITH`, `EXISTS` |
 | 05 | [Window functions](lessons/05_window_functions.md) | `ROW_NUMBER`, `RANK`, running totals, `LAG/LEAD` |
@@ -81,6 +83,7 @@ examples on this DB → "try it yourself" prompts**. Then test yourself with the
 | 07 | [Indexing & EXPLAIN ANALYZE](lessons/07_indexing_explain.md) | Reading query plans, when indexes help |
 | 08 | [JSONB & arrays](lessons/08_jsonb_arrays.md) | Querying `audit_logs.old_data`, `changed_fields[]` |
 | 09 | [Advanced patterns](lessons/09_advanced_patterns.md) | `DISTINCT ON`, generated columns, snapshot vs live |
+| 10 | [Querying from Node.js](lessons/10_nodejs_queries.md) | `pg` pool, parameterized queries, app-side transactions |
 
 ### Then prove it
 

@@ -14,6 +14,27 @@ const BRAND_NAMES = [
   'APC','CyberPower','Tripp Lite','Eaton','Vertiv',
 ];
 
+// Brand → ISO country code (country of HQ). Falls back to 'US' if the code isn't seeded.
+const BRAND_COUNTRY = {
+  Apple: 'US', Samsung: 'KR', Dell: 'US', HP: 'US', Lenovo: 'CN', Asus: 'TW', Acer: 'TW',
+  MSI: 'TW', Razer: 'US', Microsoft: 'US', LG: 'KR', Sony: 'JP', Toshiba: 'JP',
+  Panasonic: 'JP', Huawei: 'CN', Xiaomi: 'CN', OnePlus: 'CN', Google: 'US', Intel: 'US',
+  AMD: 'US', Nvidia: 'US', Corsair: 'US', Kingston: 'US', 'Western Digital': 'US',
+  Seagate: 'US', SanDisk: 'US', Crucial: 'US', 'G.Skill': 'TW', Logitech: 'CH',
+  SteelSeries: 'US', HyperX: 'US', Alienware: 'US', EVGA: 'US', Gigabyte: 'TW',
+  ASRock: 'TW', ZOTAC: 'CN', Thermaltake: 'TW', Noctua: 'DE', 'be quiet!': 'DE',
+  'Cooler Master': 'TW', Antec: 'US', 'Fractal Design': 'SE', NZXT: 'US', Belkin: 'US',
+  Anker: 'CN', Ugreen: 'CN', 'TP-Link': 'CN', Netgear: 'US', 'Asus ROG': 'TW',
+  Sapphire: 'CN', XFX: 'US', BenQ: 'TW', AOC: 'TW', ViewSonic: 'US', 'ASUS ProArt': 'TW',
+  Philips: 'NL', Iiyama: 'JP', Eizo: 'JP', Jabra: 'DE', Plantronics: 'US',
+  Sennheiser: 'DE', 'Audio-Technica': 'JP', 'Blue Microphones': 'US', Elgato: 'US',
+  Wacom: 'JP', Huion: 'CN', 'XP-Pen': 'CN', Brother: 'JP', Epson: 'JP', Canon: 'JP',
+  'HP Ink': 'US', APC: 'US', CyberPower: 'US', 'Tripp Lite': 'US', Eaton: 'US', Vertiv: 'US',
+};
+
+// Variants are mostly standard; a minority carry a special label (realistic).
+const EXTRA_LABELS = ['Limited Edition','Refurbished','OEM','Open Box','Bundle','International Version'];
+
 const CATEGORY_TREE = [
   { name: 'Laptops', slug: 'laptops', children: [
     { name: 'Gaming Laptops', slug: 'gaming-laptops' },
@@ -152,10 +173,16 @@ function pick(arr) {
 
 async function seedProducts() {
   console.log('  Seeding brands...');
+  const countryRes = await query('SELECT id, code FROM countries');
+  const countryByCode = Object.fromEntries(countryRes.rows.map(r => [r.code, r.id]));
+  const fallbackCountry = countryByCode['US'];
   for (const name of BRAND_NAMES) {
+    const slug = slugify(name);
+    const countryId = countryByCode[BRAND_COUNTRY[name]] ?? fallbackCountry;
+    const domain = name.toLowerCase().replace(/[^a-z0-9]/g, '');
     await query(
-      `INSERT INTO brands (name, slug) VALUES ($1, $2) ON CONFLICT (slug) DO NOTHING`,
-      [name, slugify(name)]
+      `INSERT INTO brands (name, slug, country_id, website, logo_url) VALUES ($1,$2,$3,$4,$5) ON CONFLICT (slug) DO NOTHING`,
+      [name, slug, countryId, `https://www.${domain}.com`, `https://cdn.computer-store.com/brands/${slug}.png`]
     );
   }
   const brandsRes = await query('SELECT id FROM brands');
@@ -165,15 +192,15 @@ async function seedProducts() {
   const catMap = {};
   for (const root of CATEGORY_TREE) {
     const r = await query(
-      `INSERT INTO product_categories (name, slug, level, sort_order) VALUES ($1,$2,0,$3) ON CONFLICT (slug) DO NOTHING RETURNING id`,
-      [root.name, root.slug, CATEGORY_TREE.indexOf(root)]
+      `INSERT INTO product_categories (name, slug, description, level, sort_order) VALUES ($1,$2,$3,0,$4) ON CONFLICT (slug) DO NOTHING RETURNING id`,
+      [root.name, root.slug, `Shop our full range of ${root.name.toLowerCase()} from top brands.`, CATEGORY_TREE.indexOf(root)]
     );
     const rootId = r.rows[0]?.id ?? (await query('SELECT id FROM product_categories WHERE slug=$1', [root.slug])).rows[0].id;
     catMap[root.slug] = rootId;
     for (const child of (root.children || [])) {
       const cr = await query(
-        `INSERT INTO product_categories (parent_id, name, slug, level, sort_order) VALUES ($1,$2,$3,1,$4) ON CONFLICT (slug) DO NOTHING RETURNING id`,
-        [rootId, child.name, child.slug, (root.children || []).indexOf(child)]
+        `INSERT INTO product_categories (parent_id, name, slug, description, level, sort_order) VALUES ($1,$2,$3,$4,1,$5) ON CONFLICT (slug) DO NOTHING RETURNING id`,
+        [rootId, child.name, child.slug, `Browse ${child.name.toLowerCase()} — ${root.name.toLowerCase()} category.`, (root.children || []).indexOf(child)]
       );
       const childId = cr.rows[0]?.id ?? (await query('SELECT id FROM product_categories WHERE slug=$1', [child.slug])).rows[0].id;
       catMap[child.slug] = childId;
@@ -256,6 +283,7 @@ async function seedProducts() {
           color,
           storage_gb: storage,
           ram_gb: ram,
+          extra_label: Math.random() < 0.25 ? pick(EXTRA_LABELS) : null,
           price_modifier: priceModifier,
           weight_kg: parseFloat((Math.random() * 4 + 0.1).toFixed(3)),
         });
@@ -263,7 +291,7 @@ async function seedProducts() {
     }
 
     await batchInsert('product_variants',
-      ['product_id','sku','name','color','storage_gb','ram_gb','price_modifier','weight_kg'],
+      ['product_id','sku','name','color','storage_gb','ram_gb','extra_label','price_modifier','weight_kg'],
       variantRows, 2000
     );
 

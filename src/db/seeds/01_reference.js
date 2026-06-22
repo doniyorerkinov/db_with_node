@@ -56,6 +56,17 @@ const CITIES_PER_COUNTRY = {
   AR: ['Buenos Aires','Córdoba','Rosario','Mendoza','Tucumán','La Plata','Mar del Plata'],
 };
 
+// Federal / state-based countries get a real region; unitary/city-states stay NULL (realistic).
+const STATES_BY_COUNTRY = {
+  US: ['California','Texas','New York','Florida','Illinois','Pennsylvania','Arizona','Ohio','Washington','Georgia'],
+  CA: ['Ontario','Quebec','British Columbia','Alberta','Manitoba','Nova Scotia'],
+  AU: ['New South Wales','Victoria','Queensland','Western Australia','South Australia','Tasmania'],
+  DE: ['Bavaria','Berlin','Hesse','Saxony','North Rhine-Westphalia','Baden-Württemberg'],
+  IN: ['Maharashtra','Delhi','Karnataka','Tamil Nadu','Gujarat','West Bengal','Telangana'],
+  BR: ['São Paulo','Rio de Janeiro','Minas Gerais','Bahia','Paraná','Amazonas'],
+  MX: ['Jalisco','Nuevo León','Mexico City','Puebla','Baja California','Querétaro'],
+};
+
 const CURRENCIES = [
   { code: 'USD', name: 'US Dollar', symbol: '$', exchange_rate: 1.0 },
   { code: 'EUR', name: 'Euro', symbol: '€', exchange_rate: 0.92 },
@@ -104,11 +115,12 @@ async function seedReference() {
   for (const [code, cities] of Object.entries(CITIES_PER_COUNTRY)) {
     const cid = countryMap[code];
     if (!cid) continue;
+    const states = STATES_BY_COUNTRY[code];
     for (const city of cities) {
       cityRows.push({
         country_id: cid,
         name: city,
-        state: null,
+        state: states ? states[Math.floor(Math.random() * states.length)] : null,
         postal_code: String(postalBase++).padStart(5, '0'),
         latitude: (Math.random() * 140 - 70).toFixed(6),
         longitude: (Math.random() * 360 - 180).toFixed(6),
@@ -152,6 +164,21 @@ async function seedReference() {
     await query(
       `INSERT INTO tax_rates (country_id, name, rate, tax_type, effective_from) VALUES ($1,$2,$3,$4,$5)`,
       [cMap[t.code], t.name, t.rate, t.type, '2024-01-01']
+    );
+  }
+
+  // Superseded historical rates (closed periods) so effective_to is populated & queryable.
+  const historicalTax = [
+    { code: 'US', name: 'US Sales Tax (2023)', rate: 0.0825, type: 'SALES_TAX' },
+    { code: 'GB', name: 'UK VAT Standard (2023)', rate: 0.20, type: 'VAT' },
+    { code: 'DE', name: 'German VAT Standard (2023)', rate: 0.19, type: 'VAT' },
+    { code: 'IN', name: 'India GST (2023)', rate: 0.15, type: 'GST' },
+  ];
+  for (const t of historicalTax) {
+    await query(
+      `INSERT INTO tax_rates (country_id, name, rate, tax_type, is_active, effective_from, effective_to)
+       VALUES ($1,$2,$3,$4,FALSE,$5,$6)`,
+      [cMap[t.code], t.name, t.rate, t.type, '2023-01-01', '2023-12-31']
     );
   }
 

@@ -155,7 +155,61 @@ ORDER BY sp.unit_cost;
 
 ---
 
-## 7. Performance note (preview of lesson 7)
+## 7. Set operations — stacking result sets vertically
+
+A `JOIN` glues tables **side by side** (more columns). A **set operation** stacks two
+result sets **on top of each other** (more rows). The two queries must produce the same
+number of columns with compatible types.
+
+```sql
+-- All distinct cities that appear as either a warehouse location OR a customer address
+SELECT city_id FROM warehouses
+UNION
+SELECT city_id FROM customer_addresses;
+```
+
+| Operator | Keeps | Removes duplicates? |
+|---|---|---|
+| `UNION` | rows in either query | ✅ yes (slower — it de-dupes) |
+| `UNION ALL` | rows in either query | ❌ no (faster — use when you know they're distinct) |
+| `INTERSECT` | rows in **both** queries | ✅ yes |
+| `EXCEPT` | rows in the first but **not** the second | ✅ yes |
+
+> 💡 Prefer `UNION ALL` unless you actually need duplicate removal — `UNION` sorts the
+> whole result to dedupe, which is wasted work when the halves can't overlap.
+
+A common use is labelling rows from different sources, then combining:
+
+```sql
+-- One unified "activity feed": orders and returns, tagged by kind
+SELECT 'order'  AS kind, order_number  AS ref, ordered_at AS ts
+FROM sales_orders
+WHERE ordered_at >= '2025-06-01'
+UNION ALL
+SELECT 'return' AS kind, return_number AS ref, created_at AS ts
+FROM sales_returns
+WHERE created_at >= '2025-06-01'
+ORDER BY ts DESC          -- ORDER BY applies to the combined result
+LIMIT 20;
+```
+
+`INTERSECT` and `EXCEPT` are set-based alternatives to `EXISTS` / `NOT EXISTS`:
+
+```sql
+-- Customers who placed an order but never wrote a review
+SELECT customer_id FROM sales_orders
+EXCEPT
+SELECT customer_id FROM product_reviews;
+```
+
+Notes:
+
+- Column **names** come from the *first* query; the others just need matching types/order.
+- A single `ORDER BY` / `LIMIT` at the very end applies to the whole combined set.
+
+---
+
+## 8. Performance note (preview of lesson 7)
 
 Joins are fast **when the join columns are indexed**. In this DB, every foreign-key
 column has an index, so `ON c.id = o.customer_id` uses the index on
@@ -173,3 +227,7 @@ column) forces a slow scan. We'll measure this with `EXPLAIN ANALYZE` later.
 4. For 10 recent shipments, show the **order number** and the **carrier name**.
 5. List `product_variants` that have **no** `inventory` row anywhere (never stocked).
 6. Show employees with their **position title** and **department name**.
+7. Use `EXCEPT` to list `customer_id`s that appear in `sales_orders` but never in
+   `product_reviews` (customers who bought but never reviewed).
+8. Build a combined feed with `UNION ALL`: tag rows `'order'` vs `'return'` from
+   `sales_orders` and `sales_returns` for June 2025, sorted newest first.

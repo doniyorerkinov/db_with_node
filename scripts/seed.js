@@ -5,7 +5,7 @@ const { seedReference } = require('../src/db/seeds/01_reference');
 const { seedProducts } = require('../src/db/seeds/02_products');
 const { seedWarehouses, seedSuppliers, seedPurchaseOrders } = require('../src/db/seeds/03_warehouse_suppliers');
 const { seedCustomers, seedSalesSetup, seedSalesOrders } = require('../src/db/seeds/04_customers_sales');
-const { seedFinance, seedLogistics } = require('../src/db/seeds/05_finance_logistics');
+const { seedFinance, seedLogistics, seedInvoiceItems, seedShipmentItems } = require('../src/db/seeds/05_finance_logistics');
 const { seedHR, seedInventoryData, seedAuditAndNotifications, seedSnapshots, seedReviews } = require('../src/db/seeds/06_hr_audit_snapshots');
 
 function elapsed(start) {
@@ -28,7 +28,9 @@ async function run() {
     ['Domain 5b: Sales channels + price lists + discounts', seedSalesSetup],
     ['Domain 5c: Sales orders + items + returns', seedSalesOrders],
     ['Domain 6: Finance (payments + invoices + ledger)', seedFinance],
+    ['Domain 6b: Invoice line items', seedInvoiceItems],
     ['Domain 7: Logistics (shipments + tracking)', seedLogistics],
+    ['Domain 7b: Shipment line items', seedShipmentItems],
     ['Domain 3c: Inventory stock + movements (~11.7M)', seedInventoryData],
     ['Domain 8: Audit logs + notifications + events', seedAuditAndNotifications],
     ['Product reviews (~900k)', seedReviews],

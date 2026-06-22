@@ -5,6 +5,39 @@ function rand(min, max) { return Math.floor(Math.random() * (max - min + 1)) + m
 function pick(arr) { return arr[Math.floor(Math.random() * arr.length)]; }
 function randFloat(min, max) { return parseFloat((Math.random() * (max - min) + min).toFixed(2)); }
 
+// Plausible row snapshots per audited table — used to fill audit_logs JSONB/array columns.
+const AUDIT_SNAPSHOT = {
+  sales_orders: () => ({ status: pick(['PENDING','CONFIRMED','SHIPPED','DELIVERED','CANCELLED']), total_amount: randFloat(20, 5000), warehouse_id: rand(1, 20) }),
+  inventory:    () => ({ qty_on_hand: rand(0, 500), qty_reserved: rand(0, 50) }),
+  customers:    () => ({ email_verified: Math.random() < 0.8, total_orders: rand(0, 50), segment_id: rand(1, 10) }),
+  payments:     () => ({ status: pick(['PENDING','AUTHORIZED','CAPTURED','FAILED','REFUNDED']), amount: randFloat(20, 5000) }),
+  shipments:    () => ({ status: pick(['PREPARING','DISPATCHED','IN_TRANSIT','DELIVERED','FAILED']), tracking_number: faker.string.alphanumeric(16).toUpperCase() }),
+  invoices:     () => ({ status: pick(['DRAFT','ISSUED','PAID','VOID','OVERDUE']), total_amount: randFloat(20, 5000) }),
+  purchase_orders: () => ({ status: pick(['DRAFT','SENT','CONFIRMED','RECEIVED','CANCELLED']), total_amount: randFloat(1000, 50000) }),
+  products:     () => ({ base_price: randFloat(10, 3000), is_discontinued: Math.random() < 0.1 }),
+};
+
+// Build {old_data, new_data, changed_fields} for an audit row given table + action.
+function buildAuditData(tableName, action) {
+  const gen = AUDIT_SNAPSHOT[tableName] || (() => ({ value: rand(1, 1000) }));
+  if (action === 'I') {
+    const snap = gen();
+    return { old_data: null, new_data: snap, changed_fields: Object.keys(snap) };
+  }
+  if (action === 'D') {
+    return { old_data: gen(), new_data: null, changed_fields: null };
+  }
+  // 'U' — change one or two fields, record which changed.
+  const before = gen();
+  const after = { ...before };
+  const keys = Object.keys(before);
+  const changed = keys.filter(() => Math.random() < 0.5);
+  const toChange = changed.length ? changed : [keys[0]];
+  const fresh = gen();
+  for (const k of toChange) after[k] = fresh[k];
+  return { old_data: before, new_data: after, changed_fields: toChange };
+}
+
 async function seedHR() {
   console.log('  Seeding departments + positions...');
   const departments = [
@@ -155,13 +188,16 @@ async function seedInventoryData() {
     seen.add(key);
     const onHand = rand(0, 500);
     const reserved = rand(0, Math.min(onHand, 50));
-    invRows.push({ variant_id: vid, location_id: lid, qty_on_hand: onHand, qty_reserved: reserved });
+    // ~70% of stock rows have been counted at some point; the rest never (NULL).
+    const lastCounted = Math.random() < 0.7
+      ? new Date(Date.parse('2024-01-01') + rand(0, 729) * 86400000).toISOString() : null;
+    invRows.push({ variant_id: vid, location_id: lid, qty_on_hand: onHand, qty_reserved: reserved, last_counted_at: lastCounted });
     if (invRows.length >= 10000) {
-      await batchInsert('inventory', ['variant_id','location_id','qty_on_hand','qty_reserved'], invRows.splice(0, 10000), 10000);
+      await batchInsert('inventory', ['variant_id','location_id','qty_on_hand','qty_reserved','last_counted_at'], invRows.splice(0, 10000), 10000);
     }
   }
   if (invRows.length > 0) {
-    await batchInsert('inventory', ['variant_id','location_id','qty_on_hand','qty_reserved'], invRows, invRows.length);
+    await batchInsert('inventory', ['variant_id','location_id','qty_on_hand','qty_reserved','last_counted_at'], invRows, invRows.length);
   }
 
   console.log('  Seeding inventory movements (~11.7M rows)...');
@@ -195,13 +231,14 @@ async function seedInventoryData() {
         qty: rand(1, 50),
         reference_type: pick(REF_TYPES),
         reference_id: rand(1, 500000),
+        notes: Math.random() < 0.2 ? pick(['Cycle count adjustment','Restock from PO','Pick for order','Inter-warehouse transfer','Damaged stock removed','Customer return restocked']) : null,
         performed_by: pick(empIds),
         performed_at: mvAt.toISOString(),
       });
 
       if (mvRows.length >= 10000) {
         await batchInsert('inventory_movements',
-          ['variant_id','from_location_id','to_location_id','movement_type','qty','reference_type','reference_id','performed_by','performed_at'],
+          ['variant_id','from_location_id','to_location_id','movement_type','qty','reference_type','reference_id','notes','performed_by','performed_at'],
           mvRows.splice(0, 10000), 10000
         );
         mvCount += 10000;
@@ -211,12 +248,98 @@ async function seedInventoryData() {
   }
   if (mvRows.length > 0) {
     await batchInsert('inventory_movements',
-      ['variant_id','from_location_id','to_location_id','movement_type','qty','reference_type','reference_id','performed_by','performed_at'],
+      ['variant_id','from_location_id','to_location_id','movement_type','qty','reference_type','reference_id','notes','performed_by','performed_at'],
       mvRows, mvRows.length
     );
     mvCount += mvRows.length;
   }
   console.log(`  ${mvCount} inventory movements done.`);
+
+  // ---- Inventory adjustments (damage/theft/corrections) ----
+  console.log('  Seeding inventory adjustments...');
+  const ADJ_REASONS = ['DAMAGE','THEFT','COUNT_CORRECTION','EXPIRY','RECLASSIFICATION'];
+  const adjRows = [];
+  for (let i = 0; i < 40000; i++) {
+    const before = rand(0, 500);
+    const after = Math.max(0, before + rand(-50, 30));
+    adjRows.push({
+      variant_id: pick(allVarIds),
+      location_id: pick(allLocIds),
+      reason: pick(ADJ_REASONS),
+      qty_before: before,
+      qty_after: after,
+      approved_by: Math.random() < 0.85 ? pick(empIds) : null,
+      notes: Math.random() < 0.3 ? faker.lorem.sentence() : null,
+      created_at: new Date(startDate.getTime() + rand(0, 729) * 86400000).toISOString(),
+    });
+    if (adjRows.length >= 10000) {
+      await batchInsert('inventory_adjustments',
+        ['variant_id','location_id','reason','qty_before','qty_after','approved_by','notes','created_at'],
+        adjRows.splice(0, 10000), 10000
+      );
+    }
+  }
+  if (adjRows.length > 0) {
+    await batchInsert('inventory_adjustments',
+      ['variant_id','location_id','reason','qty_before','qty_after','approved_by','notes','created_at'],
+      adjRows, adjRows.length
+    );
+  }
+
+  // ---- Inventory counts + count items (cycle/full counts) ----
+  console.log('  Seeding inventory counts + count items...');
+  const whRes2 = await query('SELECT id FROM warehouses');
+  const whIds2 = whRes2.rows.map(r => r.id);
+  const COUNT_TYPES = ['CYCLE','CYCLE','CYCLE','FULL','SPOT'];
+  let countItemRows = [];
+  let countItemTotal = 0;
+  for (let i = 0; i < 1200; i++) {
+    const status = pick(['COMPLETED','COMPLETED','COMPLETED','IN_PROGRESS','PLANNED']);
+    const createdAt = new Date(startDate.getTime() + rand(0, 729) * 86400000);
+    const startedAt = status === 'PLANNED' ? null : new Date(createdAt.getTime() + rand(1, 24) * 3600000);
+    const completedAt = status === 'COMPLETED' ? new Date((startedAt || createdAt).getTime() + rand(1, 8) * 3600000) : null;
+    const createdBy = Math.random() < 0.9 ? pick(empIds) : null;
+    const cRes = await query(
+      `INSERT INTO inventory_counts (warehouse_id, count_type, status, started_at, completed_at, created_by, created_at)
+       VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id`,
+      [pick(whIds2), pick(COUNT_TYPES), status,
+       startedAt ? startedAt.toISOString() : null,
+       completedAt ? completedAt.toISOString() : null,
+       createdBy, createdAt.toISOString()]
+    );
+    const countId = cRes.rows[0].id;
+
+    const numItems = rand(10, 60);
+    for (let j = 0; j < numItems; j++) {
+      const qtySystem = rand(0, 400);
+      // Counted only when the count is past planning; small variance is realistic.
+      const counted = status === 'PLANNED' ? null : Math.max(0, qtySystem + rand(-8, 8));
+      countItemRows.push({
+        count_id: countId,
+        variant_id: pick(allVarIds),
+        location_id: pick(allLocIds),
+        qty_system: qtySystem,
+        qty_counted: counted,
+        counted_by: counted === null ? null : pick(empIds),
+        counted_at: counted === null ? null : (completedAt || startedAt || createdAt).toISOString(),
+      });
+      if (countItemRows.length >= 10000) {
+        await batchInsert('inventory_count_items',
+          ['count_id','variant_id','location_id','qty_system','qty_counted','counted_by','counted_at'],
+          countItemRows.splice(0, 10000), 10000
+        );
+        countItemTotal += 10000;
+      }
+    }
+  }
+  if (countItemRows.length > 0) {
+    await batchInsert('inventory_count_items',
+      ['count_id','variant_id','location_id','qty_system','qty_counted','counted_by','counted_at'],
+      countItemRows, countItemRows.length
+    );
+    countItemTotal += countItemRows.length;
+  }
+  console.log(`  Adjustments + counts done (${countItemTotal} count items).`);
 }
 
 async function seedAuditAndNotifications() {
@@ -236,10 +359,16 @@ async function seedAuditAndNotifications() {
     for (let i = 0; i < dailyAudits; i++) {
       const logAt = new Date(currentDate);
       logAt.setHours(rand(0, 23), rand(0, 59));
+      const tableName = pick(TABLES);
+      const action = pick(ACTIONS);
+      const data = buildAuditData(tableName, action);
       auditRows.push({
-        table_name: pick(TABLES),
+        table_name: tableName,
         record_id: rand(1, 2000000),
-        action: pick(ACTIONS),
+        action,
+        old_data: data.old_data,
+        new_data: data.new_data,
+        changed_fields: data.changed_fields,
         performed_by: Math.random() < 0.8 ? pick(empIds) : null,
         performed_at: logAt.toISOString(),
         ip_address: faker.internet.ip(),
@@ -247,7 +376,7 @@ async function seedAuditAndNotifications() {
       });
       if (auditRows.length >= 10000) {
         await batchInsert('audit_logs',
-          ['table_name','record_id','action','performed_by','performed_at','ip_address','session_id'],
+          ['table_name','record_id','action','old_data','new_data','changed_fields','performed_by','performed_at','ip_address','session_id'],
           auditRows.splice(0, 10000), 10000
         );
         auditCount += 10000;
@@ -257,7 +386,7 @@ async function seedAuditAndNotifications() {
   }
   if (auditRows.length > 0) {
     await batchInsert('audit_logs',
-      ['table_name','record_id','action','performed_by','performed_at','ip_address','session_id'],
+      ['table_name','record_id','action','old_data','new_data','changed_fields','performed_by','performed_at','ip_address','session_id'],
       auditRows, auditRows.length
     );
     auditCount += auditRows.length;
@@ -278,18 +407,26 @@ async function seedAuditAndNotifications() {
       const sentAt = new Date(currentDate);
       sentAt.setHours(rand(0, 23), rand(0, 59));
       const isCustomer = Math.random() < 0.75;
+      const notifType = pick(NOTIF_TYPES);
+      const REF_FOR_TYPE = {
+        ORDER_STATUS: 'sales_order', SHIPMENT_UPDATE: 'shipment', PAYMENT_DUE: 'invoice',
+        LOW_STOCK: 'inventory', REVIEW_REQUEST: 'product', PROMO: null,
+      };
+      const refType = REF_FOR_TYPE[notifType];
       notifRows.push({
         customer_id: isCustomer ? pick(custIds) : null,
         employee_id: !isCustomer ? pick(empIds) : null,
-        type: pick(NOTIF_TYPES),
+        type: notifType,
         title: pick(['Your order has shipped', 'Payment received', 'Low stock alert', 'New promotion', 'Order delivered', 'Review your purchase']),
         body: faker.lorem.sentence(),
         is_read: Math.random() < 0.6,
+        reference_type: refType,
+        reference_id: refType ? rand(1, 1000000) : null,
         sent_at: sentAt.toISOString(),
       });
       if (notifRows.length >= 10000) {
         await batchInsert('notifications',
-          ['customer_id','employee_id','type','title','body','is_read','sent_at'],
+          ['customer_id','employee_id','type','title','body','is_read','reference_type','reference_id','sent_at'],
           notifRows.splice(0, 10000), 10000
         );
         notifCount += 10000;
@@ -299,7 +436,7 @@ async function seedAuditAndNotifications() {
   }
   if (notifRows.length > 0) {
     await batchInsert('notifications',
-      ['customer_id','employee_id','type','title','body','is_read','sent_at'],
+      ['customer_id','employee_id','type','title','body','is_read','reference_type','reference_id','sent_at'],
       notifRows, notifRows.length
     );
   }
@@ -312,19 +449,23 @@ async function seedAuditAndNotifications() {
     for (let i = 0; i < rand(1500, 2500); i++) {
       const evAt = new Date(currentDate);
       evAt.setHours(rand(0, 23), rand(0, 59));
+      const evType = pick(EVENT_TYPES);
+      const evStatus = pick(['SUCCESS','SUCCESS','SUCCESS','FAILURE','WARNING']);
       evtRows.push({
-        event_type: pick(EVENT_TYPES),
-        status: pick(['SUCCESS','SUCCESS','SUCCESS','FAILURE','WARNING']),
+        event_type: evType,
+        status: evStatus,
+        payload: { job: evType.toLowerCase(), records: rand(0, 5000), host: `worker-${rand(1, 12)}`, retries: rand(0, 3) },
         duration_ms: rand(10, 30000),
+        error_message: evStatus === 'SUCCESS' ? null : pick(['Connection timeout','Rate limit exceeded','Validation failed','Upstream 500 error','Partial batch failure']),
         triggered_at: evAt.toISOString(),
       });
       if (evtRows.length >= 10000) {
-        await batchInsert('system_events', ['event_type','status','duration_ms','triggered_at'], evtRows.splice(0, 10000), 10000);
+        await batchInsert('system_events', ['event_type','status','payload','duration_ms','error_message','triggered_at'], evtRows.splice(0, 10000), 10000);
       }
     }
   }
   if (evtRows.length > 0) {
-    await batchInsert('system_events', ['event_type','status','duration_ms','triggered_at'], evtRows, evtRows.length);
+    await batchInsert('system_events', ['event_type','status','payload','duration_ms','error_message','triggered_at'], evtRows, evtRows.length);
   }
   console.log('  Audit + notifications + events done.');
 }

@@ -199,3 +199,5 @@ just want to see it work without changing data.
 5. Build a `ROLLUP` report: units sold per brand per month with brand subtotals.
 6. For one variant, prove the `inventory` snapshot equals the net of its
    `inventory_movements`.
+
+> Next: [10 — Querying from Node.js](10_nodejs_queries.md) — run all of this from app code.

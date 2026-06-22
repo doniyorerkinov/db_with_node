@@ -96,6 +96,17 @@ async function seedFinance() {
       const payStatus = ord.status === 'CANCELLED' ? 'FAILED' : pick(PAY_STATUSES);
       const paidAt = payStatus === 'CAPTURED' ? new Date(new Date(ord.ordered_at).getTime() + rand(0, 3600000)).toISOString() : null;
 
+      // Gateway response JSON for electronic outcomes; null for failed/pending.
+      const gatewayResponse = ['CAPTURED','AUTHORIZED','REFUNDED'].includes(payStatus)
+        ? {
+            auth_code: faker.string.alphanumeric(6).toUpperCase(),
+            processor: pick(['stripe','adyen','braintree','paypal']),
+            avs_result: pick(['Y','A','Z','N']),
+            cvv_result: pick(['M','N','P']),
+            risk_score: rand(0, 100),
+          }
+        : null;
+
       payRows.push({
         order_id: ord.id,
         payment_method_id: pick(pmIds),
@@ -103,11 +114,13 @@ async function seedFinance() {
         amount: ord.total_amount,
         status: payStatus,
         transaction_ref: faker.string.alphanumeric(24).toUpperCase(),
+        gateway_response: gatewayResponse,
         paid_at: paidAt,
         created_at: ord.ordered_at,
       });
 
       const invStatus = ord.status === 'CANCELLED' ? 'VOID' : paidAt ? 'PAID' : 'ISSUED';
+      const dueDate = new Date(new Date(ord.ordered_at).getTime() + 30 * 86400000).toISOString().split('T')[0];
       invRows.push({
         invoice_number: `INV-${String(invNum++).padStart(10,'0')}`,
         order_id: ord.id,
@@ -117,35 +130,36 @@ async function seedFinance() {
         subtotal: ord.subtotal,
         tax_amount: ord.tax_amount,
         total_amount: ord.total_amount,
+        due_date: dueDate,
         issued_at: ord.ordered_at,
         paid_at: paidAt,
       });
 
-      // Double-entry: Debit AR, Credit Revenue
+      // Double-entry: Debit AR, Credit Revenue (+ tax). description names the posting.
       finTxRows.push(
-        { account_id: arAccId, reference_type: 'invoice', reference_id: invNum - 1, entry_type: 'D', amount: ord.total_amount, currency_id: currId, posted_at: ord.ordered_at },
-        { account_id: revenueAccId, reference_type: 'invoice', reference_id: invNum - 1, entry_type: 'C', amount: parseFloat(ord.subtotal), currency_id: currId, posted_at: ord.ordered_at },
-        { account_id: taxAccId, reference_type: 'invoice', reference_id: invNum - 1, entry_type: 'C', amount: parseFloat(ord.tax_amount), currency_id: currId, posted_at: ord.ordered_at }
+        { account_id: arAccId, reference_type: 'invoice', reference_id: invNum - 1, entry_type: 'D', amount: ord.total_amount, currency_id: currId, description: `Accounts receivable for invoice INV-${String(invNum-1).padStart(10,'0')}`, posted_at: ord.ordered_at },
+        { account_id: revenueAccId, reference_type: 'invoice', reference_id: invNum - 1, entry_type: 'C', amount: parseFloat(ord.subtotal), currency_id: currId, description: `Product revenue for invoice INV-${String(invNum-1).padStart(10,'0')}`, posted_at: ord.ordered_at },
+        { account_id: taxAccId, reference_type: 'invoice', reference_id: invNum - 1, entry_type: 'C', amount: parseFloat(ord.tax_amount), currency_id: currId, description: `Sales tax payable for invoice INV-${String(invNum-1).padStart(10,'0')}`, posted_at: ord.ordered_at }
       );
       if (payStatus === 'CAPTURED') {
         finTxRows.push(
-          { account_id: cashAccId, reference_type: 'payment', reference_id: payNum, entry_type: 'D', amount: ord.total_amount, currency_id: currId, posted_at: paidAt || ord.ordered_at },
-          { account_id: arAccId, reference_type: 'payment', reference_id: payNum, entry_type: 'C', amount: ord.total_amount, currency_id: currId, posted_at: paidAt || ord.ordered_at }
+          { account_id: cashAccId, reference_type: 'payment', reference_id: payNum, entry_type: 'D', amount: ord.total_amount, currency_id: currId, description: `Cash received for order ${ord.id}`, posted_at: paidAt || ord.ordered_at },
+          { account_id: arAccId, reference_type: 'payment', reference_id: payNum, entry_type: 'C', amount: ord.total_amount, currency_id: currId, description: `AR settlement for order ${ord.id}`, posted_at: paidAt || ord.ordered_at }
         );
       }
       payNum++;
     }
 
     await batchInsert('payments',
-      ['order_id','payment_method_id','currency_id','amount','status','transaction_ref','paid_at','created_at'],
+      ['order_id','payment_method_id','currency_id','amount','status','transaction_ref','gateway_response','paid_at','created_at'],
       payRows, payRows.length
     );
     await batchInsert('invoices',
-      ['invoice_number','order_id','customer_id','currency_id','status','subtotal','tax_amount','total_amount','issued_at','paid_at'],
+      ['invoice_number','order_id','customer_id','currency_id','status','subtotal','tax_amount','total_amount','due_date','issued_at','paid_at'],
       invRows, invRows.length
     );
     await batchInsert('financial_transactions',
-      ['account_id','reference_type','reference_id','entry_type','amount','currency_id','posted_at'],
+      ['account_id','reference_type','reference_id','entry_type','amount','currency_id','description','posted_at'],
       finTxRows, 10000
     );
 
@@ -195,9 +209,10 @@ async function seedLogistics() {
     'Yodel','Evri','Parcelforce','DX Delivery',
   ];
   for (const name of carriers) {
+    const domain = name.toLowerCase().replace(/[^a-z0-9]/g, '');
     await query(
-      `INSERT INTO carriers (code, name) VALUES ($1,$2) ON CONFLICT (code) DO NOTHING`,
-      [name.toUpperCase().replace(/\s+/g,'_').substring(0,20), name]
+      `INSERT INTO carriers (code, name, website, phone) VALUES ($1,$2,$3,$4) ON CONFLICT (code) DO NOTHING`,
+      [name.toUpperCase().replace(/\s+/g,'_').substring(0,20), name, `https://www.${domain}.com`, faker.phone.number()]
     );
   }
   const carrierRes = await query('SELECT id FROM carriers');
@@ -309,4 +324,113 @@ async function seedLogistics() {
   console.log(`  ${trackCount} tracking events done.`);
 }
 
-module.exports = { seedFinance, seedLogistics };
+// One invoice line per sales_order_item (mirrors the order). Pages to stay memory-safe.
+async function seedInvoiceItems() {
+  console.log('  Seeding invoice_items (mirrors order lines)...');
+  const PAGE = 20000;
+  let offset = 0, total = 0;
+  const itemRows = [];
+  while (true) {
+    const invPage = await query(
+      `SELECT id, order_id FROM invoices ORDER BY id LIMIT $1 OFFSET $2`,
+      [PAGE, offset]
+    );
+    if (invPage.rows.length === 0) break;
+
+    const orderIds = invPage.rows.map(r => r.order_id);
+    const soiRes = await query(
+      `SELECT order_id, id, variant_id, qty, unit_price, tax_amount, line_total
+       FROM sales_order_items WHERE order_id = ANY($1)`,
+      [orderIds]
+    );
+    const byOrder = {};
+    for (const it of soiRes.rows) (byOrder[it.order_id] ||= []).push(it);
+
+    for (const inv of invPage.rows) {
+      for (const it of (byOrder[inv.order_id] || [])) {
+        const gross = parseFloat(it.unit_price) * it.qty;
+        itemRows.push({
+          invoice_id: inv.id,
+          order_item_id: it.id,
+          variant_id: it.variant_id,
+          description: `SKU variant #${it.variant_id} — qty ${it.qty}`,
+          qty: it.qty,
+          unit_price: it.unit_price,
+          tax_rate: 0.0850,
+          tax_amount: it.tax_amount,
+          line_total: it.line_total,
+        });
+        if (itemRows.length >= 10000) {
+          await batchInsert('invoice_items',
+            ['invoice_id','order_item_id','variant_id','description','qty','unit_price','tax_rate','tax_amount','line_total'],
+            itemRows.splice(0, 10000), 10000
+          );
+          total += 10000;
+          if (total % 1000000 === 0) console.log(`    Invoice items: ${total}`);
+        }
+      }
+    }
+    offset += PAGE;
+  }
+  if (itemRows.length > 0) {
+    await batchInsert('invoice_items',
+      ['invoice_id','order_item_id','variant_id','description','qty','unit_price','tax_rate','tax_amount','line_total'],
+      itemRows, itemRows.length
+    );
+    total += itemRows.length;
+  }
+  console.log(`  ${total} invoice items done.`);
+}
+
+// One shipment_item per order line for each shipment. Pages over shipments.
+async function seedShipmentItems() {
+  console.log('  Seeding shipment_items (mirrors shipped order lines)...');
+  const PAGE = 20000;
+  let offset = 0, total = 0;
+  const itemRows = [];
+  while (true) {
+    const shipPage = await query(
+      `SELECT id, order_id FROM shipments ORDER BY id LIMIT $1 OFFSET $2`,
+      [PAGE, offset]
+    );
+    if (shipPage.rows.length === 0) break;
+
+    const orderIds = shipPage.rows.map(r => r.order_id);
+    const soiRes = await query(
+      `SELECT order_id, id, variant_id, qty FROM sales_order_items WHERE order_id = ANY($1)`,
+      [orderIds]
+    );
+    const byOrder = {};
+    for (const it of soiRes.rows) (byOrder[it.order_id] ||= []).push(it);
+
+    for (const ship of shipPage.rows) {
+      for (const it of (byOrder[ship.order_id] || [])) {
+        itemRows.push({
+          shipment_id: ship.id,
+          order_item_id: it.id,
+          variant_id: it.variant_id,
+          qty: it.qty,
+        });
+        if (itemRows.length >= 10000) {
+          await batchInsert('shipment_items',
+            ['shipment_id','order_item_id','variant_id','qty'],
+            itemRows.splice(0, 10000), 10000
+          );
+          total += 10000;
+          if (total % 1000000 === 0) console.log(`    Shipment items: ${total}`);
+        }
+      }
+    }
+    offset += PAGE;
+  }
+  if (itemRows.length > 0) {
+    await batchInsert('shipment_items',
+      ['shipment_id','order_item_id','variant_id','qty'],
+      itemRows, itemRows.length
+    );
+    total += itemRows.length;
+  }
+  console.log(`  ${total} shipment items done.`);
+}
+
+module.exports = { seedFinance, seedLogistics, seedInvoiceItems, seedShipmentItems };

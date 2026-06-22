@@ -60,6 +60,7 @@ async function seedCustomers() {
         email: faker.internet.email() + faker.string.alphanumeric(4),
         phone: faker.phone.number(),
         company_name: isBusiness ? faker.company.name() : null,
+        tax_number: isBusiness ? faker.string.alphanumeric(11).toUpperCase() : null,
         birth_date: isBusiness ? null : faker.date.birthdate({ min: 18, max: 75, mode: 'age' }).toISOString().split('T')[0],
         gender: pick(['M', 'F', 'O', null]),
         is_business: isBusiness,
@@ -69,7 +70,7 @@ async function seedCustomers() {
 
       if (customerRows.length >= BATCH) {
         await batchInsert('customers',
-          ['segment_id','first_name','last_name','email','phone','company_name','birth_date','gender','is_business','email_verified','created_at'],
+          ['segment_id','first_name','last_name','email','phone','company_name','tax_number','birth_date','gender','is_business','email_verified','created_at'],
           customerRows.splice(0, BATCH), BATCH
         );
         inserted += BATCH;
@@ -79,7 +80,7 @@ async function seedCustomers() {
   }
   if (customerRows.length > 0) {
     await batchInsert('customers',
-      ['segment_id','first_name','last_name','email','phone','company_name','birth_date','gender','is_business','email_verified','created_at'],
+      ['segment_id','first_name','last_name','email','phone','company_name','tax_number','birth_date','gender','is_business','email_verified','created_at'],
       customerRows, customerRows.length
     );
   }
@@ -147,16 +148,16 @@ async function seedSalesSetup() {
   const currRes = await query("SELECT id FROM currencies WHERE code='USD'");
   const usdId = currRes.rows[0].id;
   const priceLists = [
-    { name: 'Retail USD', is_default: true },
-    { name: 'Wholesale USD', is_default: false },
-    { name: 'B2B Partner USD', is_default: false },
-    { name: 'Education Discount', is_default: false },
-    { name: 'Government Pricing', is_default: false },
+    { name: 'Retail USD', is_default: true, valid_to: null },                 // open-ended (current)
+    { name: 'Wholesale USD', is_default: false, valid_to: null },             // open-ended
+    { name: 'B2B Partner USD', is_default: false, valid_to: null },           // open-ended
+    { name: 'Education Discount', is_default: false, valid_to: '2025-08-31' }, // back-to-school contract
+    { name: 'Government Pricing', is_default: false, valid_to: '2025-12-31' }, // annual contract
   ];
   for (const pl of priceLists) {
     await query(
-      `INSERT INTO price_lists (name, currency_id, is_default, valid_from) VALUES ($1,$2,$3,'2024-01-01') ON CONFLICT (name) DO NOTHING`,
-      [pl.name, usdId, pl.is_default]
+      `INSERT INTO price_lists (name, currency_id, is_default, valid_from, valid_to) VALUES ($1,$2,$3,'2024-01-01',$4) ON CONFLICT (name) DO NOTHING`,
+      [pl.name, usdId, pl.is_default, pl.valid_to]
     );
   }
 
@@ -275,6 +276,19 @@ async function seedSalesOrders() {
       const status = pick(ORDER_STATUSES);
       const orderedAt = new Date(currentDate);
       orderedAt.setHours(rand(6, 23), rand(0, 59), rand(0, 59));
+
+      // Lifecycle timestamps derived from status (NULL until that stage is reached).
+      const t0 = orderedAt.getTime();
+      const past = (s) => ['CONFIRMED','PROCESSING','SHIPPED','DELIVERED','RETURNED'].includes(s);
+      const confirmedAt = past(status) || (status === 'CANCELLED' && Math.random() < 0.5)
+        ? new Date(t0 + rand(1, 12) * 3600000) : null;
+      const shippedAt = ['SHIPPED','DELIVERED','RETURNED'].includes(status)
+        ? new Date(t0 + rand(1, 3) * 86400000) : null;
+      const deliveredAt = ['DELIVERED','RETURNED'].includes(status)
+        ? new Date((shippedAt ? shippedAt.getTime() : t0) + rand(1, 7) * 86400000) : null;
+      const cancelledAt = status === 'CANCELLED'
+        ? new Date(t0 + rand(2, 48) * 3600000) : null;
+
       const subtotal = randFloat(20, 5000);
       const discAmt = Math.random() < 0.3 ? randFloat(0, subtotal * 0.3) : 0;
       const taxAmt = parseFloat(((subtotal - discAmt) * 0.085).toFixed(2));
@@ -297,12 +311,17 @@ async function seedSalesOrders() {
         tax_amount: taxAmt,
         shipping_amount: shipAmt,
         total_amount: total,
+        notes: Math.random() < 0.12 ? pick(['Gift - no receipt please','Leave with neighbour','Call before delivery','Corporate purchase order','Repeat order','Priority handling requested']) : null,
         ordered_at: orderedAt.toISOString(),
+        confirmed_at: confirmedAt ? confirmedAt.toISOString() : null,
+        shipped_at: shippedAt ? shippedAt.toISOString() : null,
+        delivered_at: deliveredAt ? deliveredAt.toISOString() : null,
+        cancelled_at: cancelledAt ? cancelledAt.toISOString() : null,
       });
 
       if (orderRows.length >= ORDER_BATCH) {
         await batchInsert('sales_orders',
-          ['order_number','customer_id','channel_id','price_list_id','discount_id','billing_address_id','shipping_address_id','warehouse_id','currency_id','status','subtotal','discount_amount','tax_amount','shipping_amount','total_amount','ordered_at'],
+          ['order_number','customer_id','channel_id','price_list_id','discount_id','billing_address_id','shipping_address_id','warehouse_id','currency_id','status','subtotal','discount_amount','tax_amount','shipping_amount','total_amount','notes','ordered_at','confirmed_at','shipped_at','delivered_at','cancelled_at'],
           orderRows.splice(0, ORDER_BATCH), ORDER_BATCH
         );
         totalOrders += ORDER_BATCH;
@@ -312,7 +331,7 @@ async function seedSalesOrders() {
   }
   if (orderRows.length > 0) {
     await batchInsert('sales_orders',
-      ['order_number','customer_id','channel_id','price_list_id','discount_id','billing_address_id','shipping_address_id','warehouse_id','currency_id','status','subtotal','discount_amount','tax_amount','shipping_amount','total_amount','ordered_at'],
+      ['order_number','customer_id','channel_id','price_list_id','discount_id','billing_address_id','shipping_address_id','warehouse_id','currency_id','status','subtotal','discount_amount','tax_amount','shipping_amount','total_amount','notes','ordered_at','confirmed_at','shipped_at','delivered_at','cancelled_at'],
       orderRows, orderRows.length
     );
     totalOrders += orderRows.length;
@@ -342,11 +361,12 @@ async function seedSalesOrders() {
           unit_price: unitPrice,
           discount_amount: Math.random() < 0.2 ? randFloat(0, unitPrice * qty * 0.2) : 0,
           tax_amount: parseFloat((unitPrice * qty * 0.085).toFixed(2)),
+          notes: Math.random() < 0.12 ? pick(['Gift wrap requested','Leave at door','Fragile - handle with care','Customer requested expedite']) : null,
         });
       }
       if (orderItemRows.length >= 10000) {
         await batchInsert('sales_order_items',
-          ['order_id','variant_id','qty','unit_price','discount_amount','tax_amount'],
+          ['order_id','variant_id','qty','unit_price','discount_amount','tax_amount','notes'],
           orderItemRows.splice(0, 10000), 10000
         );
         totalItems += 10000;
@@ -357,7 +377,7 @@ async function seedSalesOrders() {
   }
   if (orderItemRows.length > 0) {
     await batchInsert('sales_order_items',
-      ['order_id','variant_id','qty','unit_price','discount_amount','tax_amount'],
+      ['order_id','variant_id','qty','unit_price','discount_amount','tax_amount','notes'],
       orderItemRows, orderItemRows.length
     );
   }
@@ -372,6 +392,9 @@ async function seedSalesOrders() {
   for (const ord of returnableOrders.rows) {
     if (Math.random() > 0.037) continue;
     const status = pick(['APPROVED','RECEIVED','REFUNDED','REQUESTED']);
+    // Resolved (terminal) statuses get a resolved_at; open ones stay NULL.
+    const resolvedAt = ['RECEIVED','REFUNDED','REJECTED'].includes(status)
+      ? faker.date.between({ from: '2024-02-01', to: '2025-12-31' }).toISOString() : null;
     returnRows.push({
       return_number: `RET-${String(retNum++).padStart(8,'0')}`,
       order_id: ord.id,
@@ -379,17 +402,19 @@ async function seedSalesOrders() {
       status,
       reason: pick(RETURN_REASONS),
       total_refund: randFloat(10, 500),
+      notes: Math.random() < 0.5 ? faker.lorem.sentence() : null,
+      resolved_at: resolvedAt,
     });
     if (returnRows.length >= 2000) {
       await batchInsert('sales_returns',
-        ['return_number','order_id','customer_id','status','reason','total_refund'],
+        ['return_number','order_id','customer_id','status','reason','total_refund','notes','resolved_at'],
         returnRows.splice(0, 2000), 2000
       );
     }
   }
   if (returnRows.length > 0) {
     await batchInsert('sales_returns',
-      ['return_number','order_id','customer_id','status','reason','total_refund'],
+      ['return_number','order_id','customer_id','status','reason','total_refund','notes','resolved_at'],
       returnRows, returnRows.length
     );
   }

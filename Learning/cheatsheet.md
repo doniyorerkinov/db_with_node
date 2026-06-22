@@ -45,6 +45,27 @@ FROM cat c JOIN cat p ON p.id = c.parent_id
 ```
 Rule: right-table conditions → `ON`; left-table conditions → `WHERE`.
 
+```sql
+-- Set operations (stack rows; same columns/types). ORDER BY/LIMIT at the very end.
+SELECT ... UNION     SELECT ...   -- either side, de-duped
+SELECT ... UNION ALL SELECT ...   -- either side, keep dups (faster)
+SELECT ... INTERSECT SELECT ...   -- in both
+SELECT ... EXCEPT    SELECT ...   -- in first, not second
+```
+
+---
+
+## Expressions (SELECT-list)
+
+```sql
+col AS alias            t AS u          -- rename (alias usable in ORDER BY, not WHERE)
+qty * price - disc      7.0 / 2         -- arithmetic (int/int truncates!)
+CASE WHEN c THEN a WHEN d THEN b ELSE z END   -- branching value
+'1999'::int   CAST(x AS date)   ts::date      -- type casts
+a || b   concat(a,b)   split_part(email,'@',2)   upper/lower/trim/length/substring/replace
+COALESCE(x,fb)   NULLIF(a,b)   a IS DISTINCT FROM b   GREATEST/LEAST(...)
+```
+
 ---
 
 ## Aggregates
@@ -152,6 +173,41 @@ ROLLBACK;   -- undo   (COMMIT to keep)
 INSERT INTO t (...) VALUES (...)
 ON CONFLICT (cols) DO UPDATE SET col = EXCLUDED.col;   -- upsert
 ```
+
+---
+
+## Writing data (DML)
+
+```sql
+INSERT INTO t (a,b) VALUES (1,2), (3,4) RETURNING id;   -- multi-row + get new id
+UPDATE t SET a = a + 1 WHERE id = 5 RETURNING *;        -- ⚠️ no WHERE = ALL rows
+UPDATE t SET x = s.x FROM (SELECT ...) s WHERE s.id = t.id;  -- update from a query
+DELETE FROM t WHERE cond;                               -- ⚠️ no WHERE = ALL rows
+```
+
+```sql
+BEGIN;
+  SELECT qty FROM inventory WHERE id = 5 FOR UPDATE;    -- lock row vs oversell
+  UPDATE inventory SET qty = qty - 1 WHERE id = 5;
+COMMIT;        -- or ROLLBACK;  (SAVEPOINT name / ROLLBACK TO name for partial)
+```
+
+Workflow: `SELECT count(*)` first → `BEGIN` → change w/ `RETURNING` → verify → `ROLLBACK`/`COMMIT`.
+
+---
+
+## Node.js (`pg`)  — see lesson 10
+
+```js
+const { query, pool } = require('./src/db/connection');
+const { rows } = await query('SELECT * FROM t WHERE id = $1', [id]);  // $1 = params[0]
+await query('SELECT * FROM products WHERE id = ANY($1)', [[1,2,3]]);  // array param
+// txn: one client → BEGIN → work → COMMIT / catch ROLLBACK / finally client.release()
+await pool.end();   // in standalone scripts so the process can exit
+```
+
+- **Never** string-concat user input into SQL — always `$1` params (injection).
+- `NUMERIC` columns come back as **strings**; `Number(x)` for math.
 
 ---
 

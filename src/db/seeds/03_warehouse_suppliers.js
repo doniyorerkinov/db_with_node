@@ -149,11 +149,16 @@ async function seedPurchaseOrders() {
   const supplierIds = suppRes.rows.map(r => r.id);
   const whIds = whRes.rows.map(r => r.id);
   const currId = currRes.rows[0].id;
+  // Employees seeded before this step (seedHR) — used for ordered_by / received_by.
+  const empRes = await query('SELECT id FROM employees');
+  const empIds = empRes.rows.map(r => r.id);
 
   const variantRes = await query('SELECT id FROM product_variants ORDER BY random() LIMIT 10000');
   const variantIds = variantRes.rows.map(r => r.id);
 
   const STATUSES = ['RECEIVED','RECEIVED','RECEIVED','RECEIVED','PARTIAL','CONFIRMED','CANCELLED'];
+  const PO_NOTES = ['Urgent restock','Standard replenishment','Seasonal order','Backorder fulfillment','New product line','Bulk discount applied'];
+  const REJECT_REASONS = ['Damaged in transit','Wrong item shipped','Quality below spec','Expired stock','Quantity mismatch'];
 
   // 2 years: Jan 2024 - Dec 2025, ~100/week = ~10,400 total
   const startDate = new Date('2024-01-01');
@@ -179,6 +184,8 @@ async function seedPurchaseOrders() {
         status,
         total_amount: parseFloat((Math.random() * 50000 + 1000).toFixed(2)),
         tax_amount: parseFloat((Math.random() * 5000).toFixed(2)),
+        notes: Math.random() < 0.4 ? pick(PO_NOTES) : null,
+        ordered_by: pick(empIds),
         expected_date: new Date(d.getTime() + rand(7,30) * 86400000).toISOString().split('T')[0],
         ordered_at: orderedAt.toISOString(),
       });
@@ -186,14 +193,14 @@ async function seedPurchaseOrders() {
     d.setDate(d.getDate() + 1);
     if (poRows.length >= PO_BATCH) {
       await batchInsert('purchase_orders',
-        ['po_number','supplier_id','warehouse_id','currency_id','status','total_amount','tax_amount','expected_date','ordered_at'],
+        ['po_number','supplier_id','warehouse_id','currency_id','status','total_amount','tax_amount','notes','ordered_by','expected_date','ordered_at'],
         poRows.splice(0, PO_BATCH), PO_BATCH
       );
     }
   }
   if (poRows.length > 0) {
     await batchInsert('purchase_orders',
-      ['po_number','supplier_id','warehouse_id','currency_id','status','total_amount','tax_amount','expected_date','ordered_at'],
+      ['po_number','supplier_id','warehouse_id','currency_id','status','total_amount','tax_amount','notes','ordered_by','expected_date','ordered_at'],
       poRows, poRows.length
     );
   }
@@ -212,10 +219,11 @@ async function seedPurchaseOrders() {
         qty_ordered: rand(5, 200),
         qty_received: 0,
         unit_cost: parseFloat((Math.random() * 800 + 5).toFixed(2)),
+        notes: Math.random() < 0.15 ? pick(['Substitute allowed','Fragile','Priority item','Check serial numbers']) : null,
       });
       if (poItemRows.length >= 10000) {
         await batchInsert('purchase_order_items',
-          ['po_id','variant_id','qty_ordered','qty_received','unit_cost'],
+          ['po_id','variant_id','qty_ordered','qty_received','unit_cost','notes'],
           poItemRows.splice(0, 10000), 10000
         );
       }
@@ -223,7 +231,7 @@ async function seedPurchaseOrders() {
   }
   if (poItemRows.length > 0) {
     await batchInsert('purchase_order_items',
-      ['po_id','variant_id','qty_ordered','qty_received','unit_cost'],
+      ['po_id','variant_id','qty_ordered','qty_received','unit_cost','notes'],
       poItemRows, poItemRows.length
     );
   }
@@ -242,17 +250,19 @@ async function seedPurchaseOrders() {
       po_id: poId,
       warehouse_id: pick(whIds),
       status: 'COMPLETE',
+      notes: Math.random() < 0.3 ? pick(['All items verified','Minor packaging damage','Received ahead of schedule','Partial delivery noted']) : null,
+      received_by: pick(empIds),
     });
     if (receiptRows.length >= 5000) {
       await batchInsert('purchase_receipts',
-        ['receipt_number','po_id','warehouse_id','status'],
+        ['receipt_number','po_id','warehouse_id','status','notes','received_by'],
         receiptRows.splice(0, 5000), 5000
       );
     }
   }
   if (receiptRows.length > 0) {
     await batchInsert('purchase_receipts',
-      ['receipt_number','po_id','warehouse_id','status'],
+      ['receipt_number','po_id','warehouse_id','status','notes','received_by'],
       receiptRows, receiptRows.length
     );
   }
@@ -263,17 +273,21 @@ async function seedPurchaseOrders() {
   for (const rec of allReceipts.rows) {
     const poItems = await query('SELECT id, variant_id, qty_ordered FROM purchase_order_items WHERE po_id=$1 LIMIT 10', [rec.po_id]);
     for (const item of poItems.rows) {
+      // ~10% of lines have some rejected units with a reason (realistic QC).
+      const hasReject = Math.random() < 0.1;
+      const rejected = hasReject ? rand(1, Math.max(1, Math.floor(item.qty_ordered * 0.2))) : 0;
       recItemRows.push({
         receipt_id: rec.id,
         po_item_id: item.id,
         variant_id: item.variant_id,
         location_id: pick(locIds),
-        qty_received: item.qty_ordered,
-        qty_rejected: 0,
+        qty_received: Math.max(1, item.qty_ordered - rejected),
+        qty_rejected: rejected,
+        rejection_reason: hasReject ? pick(REJECT_REASONS) : null,
       });
       if (recItemRows.length >= 10000) {
         await batchInsert('purchase_receipt_items',
-          ['receipt_id','po_item_id','variant_id','location_id','qty_received','qty_rejected'],
+          ['receipt_id','po_item_id','variant_id','location_id','qty_received','qty_rejected','rejection_reason'],
           recItemRows.splice(0, 10000), 10000
         );
       }
@@ -281,7 +295,7 @@ async function seedPurchaseOrders() {
   }
   if (recItemRows.length > 0) {
     await batchInsert('purchase_receipt_items',
-      ['receipt_id','po_item_id','variant_id','location_id','qty_received','qty_rejected'],
+      ['receipt_id','po_item_id','variant_id','location_id','qty_received','qty_rejected','rejection_reason'],
       recItemRows, recItemRows.length
     );
   }
