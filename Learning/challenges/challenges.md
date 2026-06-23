@@ -34,6 +34,48 @@ learning. Many problems have several valid answers.
 
 **E8.** List the distinct `discount_type` values and how many discounts use each.
 
+### More easy practice (E9–E28)
+
+**E9.** List the **15 cheapest** non-discontinued products (cheapest first) with brand name.
+
+**E10.** How many customers were created in **January 2024** (`customers.created_at`)?
+
+**E11.** Show 20 `product_variants` whose `color` is `'Black'` **and** `ram_gb >= 16`.
+
+**E12.** Show 20 shipments whose `status` is `'DELIVERED'`, most recently created first.
+
+**E13.** List the **distinct** `reason` values in `inventory_adjustments`.
+
+**E14.** The 10 most recent orders (by `ordered_at`) with `total_amount` over **$5,000**.
+
+**E15.** Find brands whose `name` contains `'sam'` (case-insensitive) — use `ILIKE`.
+
+**E16.** Show 20 products `released_at` **on or after 2024-01-01**, newest first.
+
+**E17.** How many employees were **hired in 2024** (`employees.hire_date`)?
+
+**E18.** List suppliers with `rating = 5`, showing supplier name **and** their country name.
+
+**E19.** List all carriers with their `website` and `phone`.
+
+**E20.** Show 20 `CANCELLED` orders with their `order_number` and `cancelled_at` timestamp.
+
+**E21.** How many `product_reviews` have `rating = 5` **and** `is_verified = TRUE`?
+
+**E22.** List the **distinct** `status` values that appear in `payments`.
+
+**E23.** How many customers have a `tax_number` (i.e. it `IS NOT NULL`)?
+
+**E24.** Show the cities in the **USA** (`countries.code = 'US'`) with their `name` and `state`.
+
+**E25.** List 20 warehouses with the **city name** they sit in (`warehouses → cities`).
+
+**E26.** How many `inventory` rows are **out of stock** (`qty_available = 0`)?
+
+**E27.** Show 20 `sales_order_items` that have a non-empty `notes` value.
+
+**E28.** List the 10 highest-paid employees — `first_name`, `last_name`, `salary`.
+
 ---
 
 ## ⭐⭐ Intermediate (GROUP BY / HAVING / subqueries / CTEs)

@@ -7,7 +7,10 @@
       "Bash(node scripts/migrate.js)",
       "Bash(node -e ' *)",
       "Bash(node scripts/seed.js)",
-      "Bash(node scripts/reset.js)"
+      "Bash(node scripts/reset.js)",
+      "Bash(node Learning/run.js \"SELECT discount_type, count\\(*\\) AS n, max\\(max_uses\\) AS your_max FROM discounts GROUP BY discount_type ORDER BY n DESC;\")",
+      "Bash(node Learning/run.js \"SELECT \\(SELECT count\\(DISTINCT reason\\) FROM inventory_adjustments\\) AS adj_reasons, \\(SELECT count\\(*\\) FROM sales_orders WHERE status='CANCELLED' AND cancelled_at IS NOT NULL\\) AS cancelled_ts, \\(SELECT count\\(*\\) FROM cities ci JOIN countries c ON c.id=ci.country_id WHERE c.code='US' AND ci.state IS NOT NULL\\) AS us_cities_state, \\(SELECT count\\(*\\) FROM inventory WHERE qty_available=0\\) AS out_of_stock, \\(SELECT count\\(*\\) FROM product_reviews WHERE rating=5 AND is_verified\\) AS verified_5star, \\(SELECT count\\(*\\) FROM brands WHERE name ILIKE '%sam%'\\) AS sam_brands;\")",
+      "Bash(node Learning/run.js \"SELECT cs.name AS city, cs.state, c.code FROM countries c JOIN cities cs ON c.id=cs.country_id WHERE c.code='US' LIMIT 5;\")"
     ]
   }
 }

@@ -79,6 +79,172 @@ GROUP BY discount_type
 ORDER BY n DESC;
 ```
 
+### E9 — 15 cheapest non-discontinued products + brand
+```sql
+SELECT p.name, b.name AS brand, p.base_price
+FROM products p
+JOIN brands b ON b.id = p.brand_id
+WHERE p.is_discontinued = FALSE
+ORDER BY p.base_price ASC
+LIMIT 15;
+```
+**Why:** same shape as E1 but ascending — "cheapest first" just flips `DESC` to `ASC`.
+
+### E10 — customers created in Jan 2024
+```sql
+SELECT count(*) AS new_in_jan_2024
+FROM customers
+WHERE created_at >= '2024-01-01' AND created_at < '2024-02-01';
+```
+**Why:** half-open month range beats `BETWEEN '...01' AND '...31'`, which drops late-night rows.
+
+### E11 — black, 16GB+ variants
+```sql
+SELECT sku, color, ram_gb, storage_gb
+FROM product_variants
+WHERE color = 'Black' AND ram_gb >= 16
+LIMIT 20;
+```
+
+### E12 — recent delivered shipments
+```sql
+SELECT shipment_number, status, created_at
+FROM shipments
+WHERE status = 'DELIVERED'
+ORDER BY created_at DESC
+LIMIT 20;
+```
+
+### E13 — distinct adjustment reasons
+```sql
+SELECT DISTINCT reason
+FROM inventory_adjustments
+ORDER BY reason;
+```
+
+### E14 — 10 recent big orders
+```sql
+SELECT order_number, ordered_at, total_amount
+FROM sales_orders
+WHERE total_amount > 5000
+ORDER BY ordered_at DESC
+LIMIT 10;
+```
+
+### E15 — brand name search
+```sql
+SELECT name
+FROM brands
+WHERE name ILIKE '%sam%';
+```
+**Why:** `ILIKE` is case-insensitive; `%` matches any run of characters on either side.
+
+### E16 — recently released products
+```sql
+SELECT name, released_at, base_price
+FROM products
+WHERE released_at >= '2024-01-01'
+ORDER BY released_at DESC
+LIMIT 20;
+```
+
+### E17 — employees hired in 2024
+```sql
+SELECT count(*) AS hired_2024
+FROM employees
+WHERE hire_date >= '2024-01-01' AND hire_date < '2025-01-01';
+```
+
+### E18 — top-rated suppliers + country
+```sql
+SELECT s.name AS supplier, c.name AS country
+FROM suppliers s
+JOIN countries c ON c.id = s.country_id
+WHERE s.rating = 5
+ORDER BY s.name;
+```
+**Why:** "name from a related table" → a join. `s.country_id → countries.id`.
+
+### E19 — carriers with contact info
+```sql
+SELECT name, website, phone
+FROM carriers
+ORDER BY name;
+```
+
+### E20 — cancelled orders with timestamp
+```sql
+SELECT order_number, cancelled_at
+FROM sales_orders
+WHERE status = 'CANCELLED'
+ORDER BY cancelled_at DESC
+LIMIT 20;
+```
+**Why:** `cancelled_at` is only set on cancelled orders — `status = 'CANCELLED'` rows have it.
+
+### E21 — verified 5-star reviews
+```sql
+SELECT count(*) AS verified_5star
+FROM product_reviews
+WHERE rating = 5 AND is_verified = TRUE;
+```
+
+### E22 — distinct payment statuses
+```sql
+SELECT DISTINCT status
+FROM payments
+ORDER BY status;
+```
+
+### E23 — customers with a tax number
+```sql
+SELECT count(*) AS with_tax_number
+FROM customers
+WHERE tax_number IS NOT NULL;
+```
+**Why:** never test `NULL` with `=`; use `IS NOT NULL`. (Only business customers have one.)
+
+### E24 — US cities with state
+```sql
+SELECT ci.name AS city, ci.state
+FROM cities ci
+JOIN countries c ON c.id = ci.country_id
+WHERE c.code = 'US'
+ORDER BY ci.name;
+```
+
+### E25 — warehouses with city
+```sql
+SELECT w.code, w.name, ci.name AS city
+FROM warehouses w
+JOIN cities ci ON ci.id = w.city_id
+LIMIT 20;
+```
+
+### E26 — out-of-stock inventory rows
+```sql
+SELECT count(*) AS out_of_stock
+FROM inventory
+WHERE qty_available = 0;
+```
+**Why:** `qty_available` is a *generated* column (`qty_on_hand - qty_reserved`); you read it like any other.
+
+### E27 — order items with notes
+```sql
+SELECT order_id, variant_id, qty, notes
+FROM sales_order_items
+WHERE notes IS NOT NULL
+LIMIT 20;
+```
+
+### E28 — highest-paid employees
+```sql
+SELECT first_name, last_name, salary
+FROM employees
+ORDER BY salary DESC
+LIMIT 10;
+```
+
 ---
 
 ## ⭐⭐ Intermediate
