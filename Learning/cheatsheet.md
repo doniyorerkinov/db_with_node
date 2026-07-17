@@ -45,6 +45,39 @@ FROM cat c JOIN cat p ON p.id = c.parent_id
 ```
 Rule: right-table conditions → `ON`; left-table conditions → `WHERE`.
 
+### WHERE vs ON with LEFT JOIN
+
+```sql
+-- condition in ON: keeps all left rows, only attaches matching right rows
+FROM customers c
+LEFT JOIN sales_orders so ON so.customer_id = c.id AND so.status = 'DELIVERED'
+-- result: all customers kept; non-delivered orders show NULL
+
+-- condition in WHERE: silently turns LEFT JOIN into INNER JOIN
+FROM customers c
+LEFT JOIN sales_orders so ON so.customer_id = c.id
+WHERE so.status = 'DELIVERED'
+-- result: customers with no delivered orders are dropped entirely
+```
+
+### JOIN type by business requirement
+
+| Business says | JOIN type | Condition placement |
+| --- | --- | --- |
+| "only customers who have an order" | INNER JOIN | WHERE |
+| "all customers, attach order if exists" | LEFT JOIN | ON |
+| "customers who have NEVER ordered" | LEFT JOIN | WHERE IS NULL (anti-join) |
+| "all products including unsold ones" | LEFT JOIN | ON |
+| "only products that were actually sold" | INNER JOIN | WHERE |
+| "attach only B2B orders, keep all customers" | LEFT JOIN + subquery | ON |
+
+### Key question before writing the query
+
+"Does the business care about rows with no match?"
+
+- Yes → LEFT JOIN
+- No → INNER JOIN
+
 ```sql
 -- Set operations (stack rows; same columns/types). ORDER BY/LIMIT at the very end.
 SELECT ... UNION     SELECT ...   -- either side, de-duped
@@ -52,6 +85,16 @@ SELECT ... UNION ALL SELECT ...   -- either side, keep dups (faster)
 SELECT ... INTERSECT SELECT ...   -- in both
 SELECT ... EXCEPT    SELECT ...   -- in first, not second
 ```
+
+| Business says | Use |
+| --- | --- |
+| "combine two feeds into one list" | `UNION ALL` (add `'kind'` tag column to each side) |
+| "combine and remove duplicates" | `UNION` |
+| "things in **both** lists" | `INTERSECT` |
+| "in list A but **not** in list B" | `EXCEPT` (A on top, B below) |
+
+`EXCEPT`/`INTERSECT` are set-based alternatives to `NOT EXISTS`/`EXISTS`. Column names
+come from the first query; a single `ORDER BY`/`LIMIT` at the end applies to the whole.
 
 ---
 
@@ -78,6 +121,23 @@ string_agg(col, ', ' ORDER BY col)    -- join into one string
 array_agg(col)                        -- build an array
 ```
 
+### Aggregate by business requirement
+
+| Business says | Use |
+| --- | --- |
+| "how many rows total" | `count(*)` |
+| "how many have a value (skip NULLs)" | `count(col)` |
+| "how many *different* X" | `count(DISTINCT col)` |
+| "total / average / biggest / smallest" | `sum` / `avg` / `max` / `min` |
+| "revenue **per** channel / month / warehouse" | `GROUP BY` that column + aggregate |
+| "count only the ones that match X, per group" | `count(*) FILTER (WHERE X)` |
+| "keep only groups where the total > N" | `GROUP BY ... HAVING sum(x) > N` |
+| "list all names in each group as one string" | `string_agg(name, ', ')` |
+
+- `WHERE` filters rows **before** grouping; `HAVING` filters groups **after**.
+- `count(col)` skips NULLs; `count(*)` counts every row — matters on LEFT JOINs.
+- Want detail rows **kept** alongside the summary? That's a window function, not GROUP BY.
+
 ## Dates
 
 ```sql
@@ -98,9 +158,47 @@ lag(x[, n[, dflt]]) | lead(...)            -- prev / next row
 sum(x) OVER (ORDER BY d)                    -- running total
 avg(x) OVER (ORDER BY d ROWS BETWEEN 6 PRECEDING AND CURRENT ROW)  -- moving avg
 ntile(4) OVER (ORDER BY x)                  -- quartiles
+percent_rank() | cume_dist()               -- relative standing (0..1)
 first_value/last_value/nth_value(...)
 ```
 Top-N per group → compute `row_number()` in a CTE, then `WHERE rn <= N`.
+
+The three-part shape: `fn()` = what to compute · `PARTITION BY` = which group to
+reset for · `ORDER BY` = order for ranking/running/lag.
+
+### Window function by business requirement
+
+| Business says | Function |
+| --- | --- |
+| "each row + a summary next to it (avg, total, count)" | `avg/sum/count(...) OVER (...)` |
+| "share of the group each row represents (%)" | `x / sum(x) OVER (PARTITION BY g)` |
+| "give me exactly one winner per group" | `row_number()` |
+| "Olympic ranking — ties share, then skip" | `rank()` |
+| "top N price/score *levels*, no gaps" | `dense_rank()` |
+| "top N rows **per** group" | `row_number()` in CTE → `WHERE rn <= N` |
+| "running / cumulative total" | `sum(x) OVER (ORDER BY d)` |
+| "smoothed N-day trend" | `avg(x) OVER (ORDER BY d ROWS BETWEEN n PRECEDING AND CURRENT ROW)` |
+| "change vs previous / next period" | `lag(x)` / `lead(x)` |
+| "split into N tiers / quartiles / deciles" | `ntile(N)` |
+| "what percentile is this row in" | `percent_rank()` / `cume_dist()` |
+| "first / last value across the group" | `first_value` / `last_value` (needs full frame) |
+
+### PARTITION BY — which key?
+
+Take the noun after **"per" / "for each" / "within each" / "their own"** → that's the
+partition key. No such word → probably bare `OVER ()` or just `OVER (ORDER BY ...)`.
+Never partition by a unique key (every group would have one row).
+
+### Gotchas
+
+- Windows run **after** `WHERE` — can't filter on them in the same level → compute in a
+  CTE, filter outside.
+- SELECT aliases (`biggest_line`) aren't usable by other columns in the same SELECT →
+  wrap in a CTE to reuse them.
+- `last_value` needs `ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING`, else it
+  returns the current row.
+- Window vs GROUP BY: want detail rows **and** a summary → window. Want only the summary
+  → `GROUP BY`.
 
 ---
 
@@ -112,6 +210,23 @@ WHERE EXISTS (SELECT 1 FROM t WHERE ...)    -- correlated; NOT EXISTS for "none"
 WITH a AS (...), b AS (... a ...)           -- chained CTEs
 SELECT * FROM b;
 ```
+
+### Subquery / CTE by business requirement
+
+| Business says | Use |
+| --- | --- |
+| "compare each row to a single overall number (avg, max)" | scalar subquery `> (SELECT avg(x) ...)` |
+| "compare each row to its **own group's** number" | correlated subquery (`WHERE t2.grp = t.grp`) |
+| "X that **has at least one** related Y" | `WHERE EXISTS (...)` |
+| "X that has **no** related Y" | `WHERE NOT EXISTS (...)` or LEFT JOIN + `IS NULL` |
+| "build it in readable steps / reuse a result" | `WITH` CTE(s) |
+| "filter on a computed/aggregated value" | compute in a CTE, filter in the outer query |
+| "compare each group to the average **across groups**" | CTE, then `WHERE x > (SELECT avg(x) FROM cte)` |
+
+- **Correlated** = the subquery references the outer row (runs per row; can be slow but
+  expressive). **Non-correlated** = runs once, same value for all rows.
+- `EXISTS` vs `IN`: `EXISTS` is usually safer with NULLs and often faster on big tables.
+- Reach for a CTE the moment you need a value in `WHERE`, in a later calc, or twice.
 
 ## Recursive (trees)
 
@@ -130,6 +245,10 @@ SELECT * FROM r;
 SELECT DISTINCT ON (grp) grp, status, ts
 FROM t ORDER BY grp, ts DESC;
 ```
+
+Business: "the **latest / first** row per group" (latest tracking status per shipment,
+newest order per customer). The `ORDER BY` must start with the same `grp`, then the
+tie-breaker (`ts DESC` = latest). Simpler than `row_number() = 1` for this one job.
 
 ---
 
